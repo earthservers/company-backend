@@ -11,7 +11,8 @@ use crate::util::cosmetics_proxy::{proxy_patch, CosmeticsProxyError, ProxyConfig
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ModerateCosmeticRequest {
-    /// Action to take: "approve", "reject", or "request_changes".
+    /// Action to take: "approve", "reject", "request_changes", or "update"
+    /// (price / slot / EarthTales tag only; the status stays).
     pub action: String,
     /// Optional notes shown to the creator (rejection reason / change list).
     pub notes: Option<String>,
@@ -19,6 +20,11 @@ pub struct ModerateCosmeticRequest {
     /// backend tags it `earthtales`; the campaign server syncs tagged ones
     /// into its wardrobe). Omitted: the tag stays as it is.
     pub earthtales: Option<bool>,
+    /// Any action: the store price in coins (0 = free). Omitted: unchanged.
+    pub price_coins: Option<i64>,
+    /// Any action: move the cosmetic to another slot, e.g. an overlay to
+    /// OVERLAY_TOP / OVERLAY_BOTTOM / OVERLAY_SHOES. Omitted: unchanged.
+    pub slot: Option<String>,
 }
 
 /// # Moderate MC Cosmetic
@@ -39,10 +45,17 @@ pub async fn moderate_cosmetic(
         return Err(create_error!(NotPrivileged));
     }
     let data = data.into_inner();
-    if !["approve", "reject", "request_changes"].contains(&data.action.as_str()) {
+    if !["approve", "reject", "request_changes", "update"].contains(&data.action.as_str()) {
         return Err(create_error!(FailedValidation {
-            error: "action must be 'approve', 'reject', or 'request_changes'".to_string()
+            error: "action must be 'approve', 'reject', 'request_changes' or 'update'".to_string()
         }));
+    }
+    if let Some(p) = data.price_coins {
+        if !(0..=1_000_000).contains(&p) {
+            return Err(create_error!(FailedValidation {
+                error: "price_coins must be between 0 and 1000000".to_string()
+            }));
+        }
     }
     let config = config().await;
     let cfg = ProxyConfig {
@@ -56,6 +69,8 @@ pub async fn moderate_cosmetic(
         "action": data.action,
         "notes": data.notes,
         "earthtales": data.earthtales,
+        "priceCoins": data.price_coins,
+        "slot": data.slot,
     });
     let response = match proxy_patch(&cfg, &user.id, &path, &body).await {
         Ok(v) => v,
@@ -64,6 +79,11 @@ pub async fn moderate_cosmetic(
             return match e {
                 CosmeticsProxyError::BackendError(s, _) if s.as_u16() == 404 => {
                     Err(create_error!(NotFound))
+                }
+                CosmeticsProxyError::BackendError(s, body) if s.as_u16() == 400 => {
+                    Err(create_error!(FailedValidation {
+                        error: body.to_string()
+                    }))
                 }
                 _ => Err(create_error!(InternalError)),
             };
@@ -74,7 +94,11 @@ pub async fn moderate_cosmetic(
     // displayName from the backend's response and send a DM from the
     // EarthCosmetics bot. Notification failure does NOT fail the moderation
     // action — moderators need feedback that the action succeeded even if
-    // notification rigging isn't fully configured yet.
+    // notification rigging isn't fully configured yet. A price or slot
+    // change ("update") isn't a decision, so the creator isn't messaged.
+    if data.action == "update" {
+        return Ok(Json(response));
+    }
     if let Some(creator_uuid) = response.get("creatorUuid").and_then(|v| v.as_str()) {
         let display_name = response
             .get("displayName")

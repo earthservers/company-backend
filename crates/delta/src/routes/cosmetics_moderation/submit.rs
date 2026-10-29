@@ -12,7 +12,9 @@ use crate::util::cosmetics_proxy::{proxy_post_as, CosmeticsProxyError, ProxyConf
 /// backend debits the submission fee (waived for privileged users: the token
 /// says so) and creates the row in Pending status.
 /// Body is the unmodified `AdminPublishRequest` shape — Company API doesn't
-/// inspect or rewrite the descriptor / visibility / bundle here.
+/// inspect or rewrite the descriptor / visibility / bundle here. `replaces`
+/// (an earlier submission's id) makes it a resubmission: the backend swaps
+/// the old row for the new one.
 #[openapi(tag = "Cosmetics Moderation")]
 #[post("/submit", data = "<body>")]
 pub async fn submit_cosmetic(user: User, body: Json<Value>) -> Result<Json<Value>> {
@@ -30,7 +32,7 @@ pub async fn submit_cosmetic(user: User, body: Json<Value>) -> Result<Json<Value
             log::warn!("cosmetics proxy (submit) failed: {:?}", e);
             match e {
                 CosmeticsProxyError::BackendError(s, body) => {
-                    if s.as_u16() == 402 || s.as_u16() == 409 || s.as_u16() == 400 {
+                    if matches!(s.as_u16(), 400 | 402 | 403 | 404 | 409) {
                         Err(create_error!(FailedValidation {
                             error: body.to_string()
                         }))
