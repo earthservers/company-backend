@@ -25,6 +25,9 @@ pub struct ModerateCosmeticRequest {
     /// Any action: move the cosmetic to another slot, e.g. an overlay to
     /// OVERLAY_TOP / OVERLAY_BOTTOM / OVERLAY_SHOES. Omitted: unchanged.
     pub slot: Option<String>,
+    /// Any action: a readable id in place of the hash a submission gets.
+    /// The backend validates it. Omitted: unchanged.
+    pub new_id: Option<String>,
 }
 
 /// # Moderate MC Cosmetic
@@ -71,6 +74,7 @@ pub async fn moderate_cosmetic(
         "earthtales": data.earthtales,
         "priceCoins": data.price_coins,
         "slot": data.slot,
+        "newId": data.new_id,
     });
     let response = match proxy_patch(&cfg, &user.id, &path, &body).await {
         Ok(v) => v,
@@ -95,7 +99,7 @@ pub async fn moderate_cosmetic(
     // EarthCosmetics bot. Notification failure does NOT fail the moderation
     // action — moderators need feedback that the action succeeded even if
     // notification rigging isn't fully configured yet. A price or slot
-    // change ("update") isn't a decision, so the creator isn't messaged.
+    // or id change ("update") isn't a decision, so the creator isn't messaged.
     if data.action == "update" {
         return Ok(Json(response));
     }
