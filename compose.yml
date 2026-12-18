@@ -44,7 +44,12 @@ services:
     ports:
       - "127.0.0.1:7880:7880"
       - "7881:7881/tcp"
-      - "50000-50020:50000-50020/udp"
+      # WebRTC media: ONE UDP mux port (rtc.udp_port in livekit.yaml) instead of
+      # the old 50000-50020 range, which capped the SFU at ~21 UDP connections.
+      # livekit.yaml must set rtc.udp_port: 7882 and drop port_range_start/end
+      # (udp_port is ignored while a range is set) BEFORE this deploys, or UDP
+      # breaks and clients fall back to TCP 7881.
+      - "7882:7882/udp"
       - "3478:3478/udp"
       - "5349:5349/tcp"
 

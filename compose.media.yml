@@ -1,0 +1,116 @@
+# Streaming media stack: LiveKit Ingress + Egress + MediaMTX, next to the
+# existing LiveKit SFU in compose.yml.
+#
+# This is a SEPARATE compose project ("company-media") that joins the main
+# stack's Docker network, so:
+#   - the deploy hook (`docker compose up -d --build --remove-orphans`, which
+#     reads only compose.yml) never starts, stops or orphan-removes it;
+#   - ingress/egress reach `redis` and `livekit` by service name.
+#
+# Run as the company user from /home/company/app:
+#   docker compose -f compose.media.yml up -d
+#   docker compose -f compose.media.yml logs -f
+#   docker compose -f compose.media.yml down
+# Needs in .env: LIVEKIT_API_KEY, LIVEKIT_API_SECRET, MEDIAMTX_PUBLISH_PASS,
+# MEDIAMTX_READ_PASS (see .env.example). Stop this stack before running
+# `docker compose down` on the main stack: the shared network can't be removed
+# while these containers are attached.
+#
+# Media path: ingress and egress signal LiveKit at ws://livekit:7880, then send
+# media to the public IP on 7882/udp (or 7881/tcp) that LiveKit advertises;
+# Docker loops it back to the livekit container. Phase 0 verifies this; see
+# scripts/stream-phase0/README.md for the fallback if it doesn't connect.
+#
+# CPU caps keep transcoding from starving chat on the shared 16-vCPU VPS.
+# Phase 0 measures real use; a container pinned at its cap in `docker stats`
+# (600% = 6 cores) is being throttled, so raise the cap before trusting delay numbers.
+name: company-media
+
+services:
+  ingress:
+    image: livekit/ingress:latest        # pin to the digest that passes Phase 0
+    restart: unless-stopped
+    cpus: "6"
+    mem_limit: 4g
+    environment:
+      INGRESS_CONFIG_BODY: |
+        api_key: "${LIVEKIT_API_KEY:?set LIVEKIT_API_KEY in .env}"
+        api_secret: "${LIVEKIT_API_SECRET:?set LIVEKIT_API_SECRET in .env}"
+        ws_url: ws://livekit:7880
+        redis:
+          address: redis:6379
+        rtmp_port: 1935
+        # Admission control: without these the costs are 0 and ingress takes
+        # unlimited sessions. 2.0 ≈ one 1080p transcode (LiveKit's recommendation).
+        cpu_cost:
+          rtmp_cpu_cost: 2.0
+          whip_cpu_cost: 2.0
+          whip_bypass_transcoding_cpu_cost: 0.1
+          url_cpu_cost: 2.0
+        logging:
+          level: info
+    ports:
+      # RTMP from the camera. Public on purpose; note Docker-published ports
+      # bypass ufw. Only a valid stream key gets a session.
+      - "1935:1935/tcp"
+      # WHIP (8080) and its UDP port are not published: RTMP only for now.
+    networks: [internal]
+
+  egress:
+    image: livekit/egress:latest         # pin to the digest that passes Phase 0
+    restart: unless-stopped
+    cpus: "6"
+    mem_limit: 6g
+    shm_size: 1gb                         # headless Chrome for room composites
+    environment:
+      EGRESS_CONFIG_BODY: |
+        api_key: "${LIVEKIT_API_KEY:?set LIVEKIT_API_KEY in .env}"
+        api_secret: "${LIVEKIT_API_SECRET:?set LIVEKIT_API_SECRET in .env}"
+        ws_url: ws://livekit:7880
+        # ws:// rather than wss:// on the internal network; without this the
+        # SDK and the template's Chrome refuse the insecure websocket.
+        insecure: true
+        redis:
+          address: redis:6379
+        logging:
+          level: info
+    # Nothing published: egress pushes out (RTMP to mediamtx).
+    networks: [internal]
+
+  mediamtx:
+    image: bluenviron/mediamtx:1-ffmpeg  # ffmpeg included for the relays/delay later
+    restart: unless-stopped
+    cpus: "2"
+    mem_limit: 1g
+    environment:
+      # Not MTX_* names: MediaMTX reads MTX_* variables as config overrides.
+      PUBLISH_PASS: "${MEDIAMTX_PUBLISH_PASS:?set MEDIAMTX_PUBLISH_PASS in .env}"
+      READ_PASS: "${MEDIAMTX_READ_PASS:?set MEDIAMTX_READ_PASS in .env}"
+    volumes:
+      - ./mediamtx.template.yml:/mediamtx.template.yml:ro
+    # Fill the passwords into the tracked template at start, so no secret is
+    # in git and .env stays the one place to set them. Fails closed: refuses to
+    # start unless both are set and hex-only (anything else would break sed or
+    # leave a guessable password in the rendered config).
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        for v in "$${PUBLISH_PASS}" "$${READ_PASS}"; do
+        case "$$v" in ""|*[!0-9a-f]*) echo "MEDIAMTX_PUBLISH_PASS / MEDIAMTX_READ_PASS must be set and hex-only" >&2; exit 1;; esac;
+        done;
+        sed -e "s/__PUBLISH_PASS__/$${PUBLISH_PASS}/"
+        -e "s/__READ_PASS__/$${READ_PASS}/"
+        /mediamtx.template.yml > /tmp/mediamtx.yml
+        && exec /mediamtx /tmp/mediamtx.yml
+    ports:
+      # HLS, read password required. Loopback only: SSH-tunnel it in Phase 0;
+      # Apache fronts it later if site viewers get HLS.
+      - "127.0.0.1:8888:8888"
+      # RTMP (1935) and the API (9997) stay internal: egress reaches RTMP by
+      # name, and the API is used via `docker compose exec mediamtx wget …`.
+    networks: [internal]
+
+networks:
+  internal:
+    external: true
+    name: ${COMPANY_DOCKER_NETWORK:-app_internal}

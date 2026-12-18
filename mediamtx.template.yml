@@ -1,0 +1,53 @@
+# MediaMTX config TEMPLATE, used by compose.media.yml. No secrets here: at
+# start the container fills the two password placeholders below with
+# MEDIAMTX_PUBLISH_PASS / MEDIAMTX_READ_PASS from .env (into /tmp, not here).
+#
+# Phase 0 scope: one path, stage/mix, that the LiveKit Room Composite Egress
+# publishes to. Later phases add the delayed `public` path, the BRB switch and
+# the relay hooks (Twitch, YouTube, TikTok, Cloudflare recording).
+
+logLevel: info
+
+# RTMP: the egress publishes here over the internal Docker network (not
+# published to the host). HLS: read-only viewing, published on 127.0.0.1:8888.
+# Everything else is off.
+rtsp: false
+rtmp: true
+rtmpAddress: :1935
+hls: true
+hlsAddress: :8888
+webrtc: false
+srt: false
+api: true
+apiAddress: :9997
+metrics: false
+playback: false
+moq: false
+
+authMethod: internal
+authInternalUsers:
+  # Inside this container only: checks run via `docker compose exec mediamtx`.
+  # Clients on the network or on the host's 127.0.0.1:8888 arrive from a
+  # Docker IP, never 127.0.0.1, so they need a user below.
+  - user: any
+    pass:
+    ips: ['127.0.0.1', '::1']
+    permissions:
+      - action: read
+      - action: api
+  - user: egress
+    pass: __PUBLISH_PASS__
+    permissions:
+      - action: publish
+        path: stage/mix
+  - user: viewer
+    pass: __READ_PASS__
+    permissions:
+      - action: read
+        path: stage/mix
+
+paths:
+  # Published by the mix egress:
+  #   rtmp://mediamtx:1935/stage/mix?user=egress&pass=…
+  stage/mix:
+  # No all_others entry: any other path is refused.

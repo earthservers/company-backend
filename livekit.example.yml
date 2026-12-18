@@ -4,6 +4,18 @@ port: 7880
 redis:
   # compose service name — NOT localhost (that's the container itself)
   address: redis:6379
+rtc:
+  tcp_port: 7881
+  # One UDP mux port for all WebRTC media (published as 7882/udp in compose.yml).
+  # Do NOT also set port_range_start / port_range_end: while a range is set,
+  # udp_port is ignored. A small range ("7882-7889") spreads load over cores
+  # if one port ever becomes a bottleneck; publish the same range in compose.
+  udp_port: 7882
+  use_external_ip: true
+# Lets the server hand out RTMP URLs for LiveKit Ingress (compose.media.yml).
+# voice.company is grey-cloud, so RTMP reaches the VPS directly.
+ingress:
+  rtmp_base_url: rtmp://voice.company.earthservers.net:1935/x
 webhook:
   api_key: worldwide
   urls:
@@ -13,5 +25,8 @@ logging:
   level: info
 keys:
   # Generate: openssl rand -base64 24
-  # MUST match [api.livekit.nodes.worldwide].secret in Revolt.toml.
+  # MUST match [api.livekit.nodes.worldwide].secret in Revolt.toml
+  # and LIVEKIT_API_SECRET in .env (used by compose.media.yml).
   worldwide: CHANGE_ME
+# The server's real file also has a turn: block (3478/udp, 5349/tcp with the
+# Let's Encrypt cert); keep it as it is.
