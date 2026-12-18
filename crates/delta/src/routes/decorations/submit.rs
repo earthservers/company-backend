@@ -139,7 +139,7 @@ pub async fn submit_decoration(
         "fps": data.fps,
         "creator_wants_free": data.creator_wants_free,
         "suggested_price_coins": data.suggested_price_coins,
-        "thumbnail_url": data.thumbnail_url,
+        "thumbnail_url": super::safe_thumbnail(data.thumbnail_url),
     });
 
     // Create Stripe Checkout Session with decoration metadata

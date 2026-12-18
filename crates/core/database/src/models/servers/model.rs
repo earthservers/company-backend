@@ -5,7 +5,7 @@ use company_permissions::{OverrideField, DEFAULT_PERMISSION_SERVER};
 use company_result::Result;
 use ulid::Ulid;
 
-use crate::{events::client::EventV1, Channel, Database, File, User};
+use crate::{events::client::EventV1, Channel, Database, DecorationEquip, File, User};
 
 auto_derived_partial!(
     /// Server
@@ -61,6 +61,11 @@ auto_derived_partial!(
         /// Whether this server should be publicly discoverable
         #[serde(skip_serializing_if = "crate::if_false", default)]
         pub discoverable: bool,
+
+        /// Decorations applied to the whole server (one per slot): today
+        /// the chat background, set by members with Manage Server
+        #[serde(skip_serializing_if = "Option::is_none", default)]
+        pub active_decorations: Option<Vec<DecorationEquip>>,
     },
     "PartialServer"
 );
@@ -154,6 +159,7 @@ impl Server {
             banner: None,
             categories: None,
             discoverable: false,
+            active_decorations: None,
             flags: None,
             icon: None,
             roles: HashMap::new(),

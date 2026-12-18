@@ -881,6 +881,9 @@ impl From<crate::Server> for Server {
             nsfw: value.nsfw,
             analytics: value.analytics,
             discoverable: value.discoverable,
+            active_decorations: value
+                .active_decorations
+                .map(|decs| decs.into_iter().map(|d| d.into()).collect()),
         }
     }
 }
@@ -909,6 +912,9 @@ impl From<Server> for crate::Server {
             nsfw: value.nsfw,
             analytics: value.analytics,
             discoverable: value.discoverable,
+            active_decorations: value
+                .active_decorations
+                .map(|decs| decs.into_iter().map(|d| d.into()).collect()),
         }
     }
 }
@@ -935,6 +941,9 @@ impl From<crate::PartialServer> for PartialServer {
             nsfw: value.nsfw,
             analytics: value.analytics,
             discoverable: value.discoverable,
+            active_decorations: value
+                .active_decorations
+                .map(|decs| decs.into_iter().map(|d| d.into()).collect()),
         }
     }
 }
@@ -961,6 +970,9 @@ impl From<PartialServer> for crate::PartialServer {
             nsfw: value.nsfw,
             analytics: value.analytics,
             discoverable: value.discoverable,
+            active_decorations: value
+                .active_decorations
+                .map(|decs| decs.into_iter().map(|d| d.into()).collect()),
         }
     }
 }

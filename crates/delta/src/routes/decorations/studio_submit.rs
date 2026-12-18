@@ -154,7 +154,7 @@ pub async fn studio_submit_decoration(
         is_free: data.creator_wants_free,
         price_coins: data.suggested_price_coins,
         creator_wants_free: data.creator_wants_free,
-        thumbnail_url: data.thumbnail,
+        thumbnail_url: super::safe_thumbnail(data.thumbnail),
         download_count: 0,
         active_users_count: 0,
         created_at: Timestamp::now_utc(),

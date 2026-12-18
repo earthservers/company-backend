@@ -12,6 +12,7 @@ mod mine;
 mod owned;
 mod pending;
 mod purchase;
+mod server_background;
 pub mod submit;
 mod studio_submit;
 mod update;
@@ -30,6 +31,8 @@ pub fn routes() -> (Vec<Route>, OpenApi) {
         equip::unequip_decoration,
         moderate::moderate_decoration,
         purchase::purchase_decoration,
+        server_background::set_server_background,
+        server_background::remove_server_background,
     ]
 }
 
@@ -108,13 +111,93 @@ impl From<Decoration> for DecorationResponse {
             fps: d.fps,
             is_free: d.is_free,
             price_coins: d.price_coins,
-            thumbnail_url: d.thumbnail_url,
+            // Rows stored before the check existed are filtered on the way out
+            thumbnail_url: safe_thumbnail(d.thumbnail_url),
             download_count: d.download_count,
             active_users_count: d.active_users_count,
             created_at: d.created_at.to_string(),
             approved_at: d.approved_at.map(|t| t.to_string()),
             rejected_reason: d.rejected_reason,
         }
+    }
+}
+
+/// Largest inline thumbnail kept (a whole `data:` URL), in bytes
+const MAX_THUMBNAIL_DATA_URL: usize = 1024 * 1024;
+
+/// Keep a decoration thumbnail only if loading it tells nobody who looked:
+/// an inline image (`data:image/...;base64,`, as Studio sends) or an https
+/// file on earthservers.net. Anything else is dropped (clients then draw
+/// the Lottie). A creator's own server in this field would collect the IP
+/// address of everyone who browses the marketplace or sees a profile
+/// wearing the decoration.
+pub fn safe_thumbnail(thumbnail: Option<String>) -> Option<String> {
+    let thumbnail = thumbnail?;
+    let value = thumbnail.trim();
+
+    if let Some(rest) = value.strip_prefix("data:image/") {
+        // No SVG: it can reference outside resources
+        let (mime, data) = rest.split_once(";base64,")?;
+        let known = matches!(mime, "png" | "jpeg" | "jpg" | "webp" | "gif");
+        let base64 = !data.is_empty()
+            && data
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='));
+        return (known && base64 && value.len() <= MAX_THUMBNAIL_DATA_URL)
+            .then(|| value.to_string());
+    }
+
+    // Parsed the way browsers parse it, so "\\", "@" and port tricks
+    // can't make a foreign host look like ours.
+    let url = url::Url::parse(value).ok()?;
+    let host = url.host_str()?.to_ascii_lowercase();
+    let ours = host == "earthservers.net" || host.ends_with(".earthservers.net");
+    let serialized = url.to_string();
+    // Clients also put it in CSS url('...'): nothing that closes the string
+    let css_safe = !serialized
+        .chars()
+        .any(|c| matches!(c, '\'' | '"' | '(' | ')' | '\\') || c.is_whitespace());
+    (url.scheme() == "https"
+        && ours
+        && css_safe
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then_some(serialized)
+}
+
+#[cfg(test)]
+mod thumbnail_tests {
+    use super::safe_thumbnail;
+
+    fn keep(v: &str) -> bool {
+        safe_thumbnail(Some(v.to_string())).is_some()
+    }
+
+    #[test]
+    fn keeps_inline_images_and_our_files() {
+        assert!(keep("data:image/png;base64,iVBORw0KGgo="));
+        assert!(keep("data:image/webp;base64,UklGRg=="));
+        assert!(keep("https://files.earthservers.net/attachments/abc"));
+        assert!(keep("https://earthservers.net/x.png"));
+    }
+
+    #[test]
+    fn drops_anything_that_could_reach_another_server() {
+        assert!(!keep("https://tracker.example/pixel.png"));
+        assert!(!keep("http://files.earthservers.net/a"));
+        assert!(!keep("https://earthservers.net.evil.com/a"));
+        assert!(!keep("https://evilearthservers.net/a"));
+        assert!(!keep("https://earthservers.net@evil.com/a"));
+        assert!(!keep("https://evil.com\\.earthservers.net/a"));
+        assert!(!keep("https://files.earthservers.net:8443/a"));
+        assert!(!keep("https://files.earthservers.net/a');background:url('https://evil.com"));
+        assert!(!keep("//evil.com/a"));
+        assert!(!keep("data:image/svg+xml;base64,PHN2Zz4="));
+        assert!(!keep("data:text/html;base64,PGgxPg=="));
+        assert!(!keep("data:image/png;base64,<script>"));
+        assert!(!keep(&format!("data:image/png;base64,{}", "A".repeat(1024 * 1024))));
+        assert!(safe_thumbnail(None).is_none());
     }
 }
 

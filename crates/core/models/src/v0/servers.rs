@@ -1,4 +1,4 @@
-use super::{Channel, File, RE_COLOUR};
+use super::{Channel, DecorationEquip, File, RE_COLOUR};
 
 use company_permissions::{Override, OverrideField};
 use std::collections::HashMap;
@@ -78,6 +78,11 @@ auto_derived_partial!(
             serde(skip_serializing_if = "crate::if_false", default)
         )]
         pub discoverable: bool,
+
+        /// Decorations applied to the whole server (one per slot): today
+        /// the chat background, set by members with Manage Server
+        #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none", default))]
+        pub active_decorations: Option<Vec<DecorationEquip>>,
     },
     "PartialServer"
 );

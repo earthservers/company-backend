@@ -75,7 +75,10 @@ pub async fn update_decoration(
     }
 
     let lottie_str = data.lottie_json.as_ref().map(|v| v.to_string());
-    let needs_rereview = lottie_str.is_some();
+    let thumbnail = super::safe_thumbnail(data.thumbnail);
+    // A new picture is new content: it goes back to moderators like a new
+    // animation, instead of replacing an approved one unseen.
+    let needs_rereview = lottie_str.is_some() || thumbnail.is_some();
 
     let fps = data.lottie_json.as_ref().and_then(|v| {
         v.get("fr").and_then(|f| f.as_f64()).map(|f| f.round() as u32)
@@ -90,7 +93,7 @@ pub async fn update_decoration(
         data.name.as_deref(),
         data.description.as_deref(),
         lottie_str.as_deref(),
-        data.thumbnail.as_deref(),
+        thumbnail.as_deref(),
         data.creator_wants_free,
         data.suggested_price_coins,
         fps,
