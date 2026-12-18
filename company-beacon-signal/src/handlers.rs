@@ -150,6 +150,10 @@ struct JwtClaims {
 }
 
 /// Validate an Ed25519 self-signed JWT. Returns the `sub` claim (peer ID) on success.
+///
+/// A peer ID is the peer's public key (base64url, no padding), so `sub` must
+/// equal the `pubkey` the token is signed with. Otherwise anyone could sign a
+/// token naming another peer's ID and take over its registration and signals.
 fn validate_token(token: &str) -> Result<String, &'static str> {
     let parts: Vec<&str> = token.split('.').collect();
     if parts.len() != 3 {
@@ -209,7 +213,11 @@ fn validate_token(token: &str) -> Result<String, &'static str> {
         }
     }
 
-    claims.sub.ok_or("AUTH_FAILED")
+    let sub = claims.sub.ok_or("AUTH_FAILED")?;
+    if sub != header.pubkey {
+        return Err("AUTH_FAILED");
+    }
+    Ok(sub)
 }
 
 // ─── WebSocket message handling ───
@@ -377,10 +385,16 @@ mod tests {
     use crate::state::{SessionStore, SESSION_TTL_SECS};
     use ed25519_dalek::SigningKey;
 
-    /// Create a valid self-signed JWT for testing.
-    fn make_test_token(peer_id: &str, expired: bool) -> String {
+    /// The peer ID a client derives from its key: the public key, base64url.
+    fn peer_id_of(signing_key: &SigningKey) -> String {
+        URL_SAFE_NO_PAD.encode(signing_key.verifying_key().as_bytes())
+    }
+
+    /// Create a valid self-signed JWT for a fresh key. Returns (token, peer ID).
+    fn make_test_token(expired: bool) -> (String, String) {
         let signing_key = SigningKey::generate(&mut rand::rngs::OsRng);
-        make_test_token_with_key(peer_id, &signing_key, expired)
+        let peer_id = peer_id_of(&signing_key);
+        (make_test_token_with_key(&peer_id, &signing_key, expired), peer_id)
     }
 
     fn make_test_token_with_key(
@@ -408,20 +422,32 @@ mod tests {
 
     #[test]
     fn token_validation_valid() {
-        let token = make_test_token("peer-a", false);
+        let (token, peer_id) = make_test_token(false);
         let sub = validate_token(&token).unwrap();
-        assert_eq!(sub, "peer-a");
+        assert_eq!(sub, peer_id);
+    }
+
+    #[test]
+    fn token_validation_rejects_foreign_peer_id() {
+        // An attacker signs, with their own key, a token naming the victim's ID.
+        let victim = SigningKey::generate(&mut rand::rngs::OsRng);
+        let attacker = SigningKey::generate(&mut rand::rngs::OsRng);
+        let token = make_test_token_with_key(&peer_id_of(&victim), &attacker, false);
+        assert_eq!(validate_token(&token), Err("AUTH_FAILED"));
+        // An arbitrary non-key peer ID is refused too.
+        let token = make_test_token_with_key("peer-a", &attacker, false);
+        assert_eq!(validate_token(&token), Err("AUTH_FAILED"));
     }
 
     #[test]
     fn token_validation_expired() {
-        let token = make_test_token("peer-a", true);
+        let (token, _) = make_test_token(true);
         assert_eq!(validate_token(&token), Err("AUTH_FAILED"));
     }
 
     #[test]
     fn token_validation_tampered() {
-        let token = make_test_token("peer-a", false);
+        let (token, _) = make_test_token(false);
         let parts: Vec<&str> = token.split('.').collect();
         let bad_claims = URL_SAFE_NO_PAD.encode(
             serde_json::to_vec(&serde_json::json!({"sub": "evil", "exp": u64::MAX})).unwrap(),

@@ -707,11 +707,16 @@ def email_mfa_challenge_verify():
         return jsonify({'status': 'invalid', 'error': err}), 400
 
 
+# Initialize DB and attempt migration from JSON stores. This runs on import:
+# under gunicorn (preload_app) once in the master before workers fork, and
+# for `python app.py` before the development server starts.
+init_db()
+migrate_json_to_sqlite()
+
+
 if __name__ == '__main__':
+    # Local development only; production runs gunicorn (see gunicorn.conf.py).
     host = os.environ.get('SIGNER_BIND_ADDR', '0.0.0.0')
     port = int(os.environ.get('SIGNER_PORT', '8080'))
-    print('Starting mock signer on %s:%s (data_dir=%s)' % (host, port, BASE_DIR), file=sys.stderr)
-    # Initialize DB and attempt migration from JSON stores
-    init_db()
-    migrate_json_to_sqlite()
+    print('Starting development signer on %s:%s (data_dir=%s)' % (host, port, BASE_DIR), file=sys.stderr)
     app.run(host=host, port=port)

@@ -4,4 +4,5 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 EXPOSE 8080
-CMD ["python", "app.py"]
+# gunicorn reads gunicorn.conf.py from the working directory.
+CMD ["gunicorn", "app:app"]
