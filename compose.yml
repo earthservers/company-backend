@@ -53,6 +53,21 @@ services:
       - "3478:3478/udp"
       - "5349:5349/tcp"
 
+  # TURN relay for P2P voice (ordinary voice channels, DM/group calls) and
+  # beacon transfers, which are relay-only and cannot connect without it.
+  # LiveKit's own TURN above serves only LiveKit calls. Host networking
+  # because the relay needs a UDP port range (coturn.example.conf), and so
+  # ufw governs its ports like any host service (ports Docker publishes
+  # bypass ufw). turnserver.conf is UNTRACKED (holds the shared secret):
+  # author it on the server from coturn.example.conf before `up`.
+  coturn:
+    image: coturn/coturn:4.19.2
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./turnserver.conf:/etc/coturn/turnserver.conf:ro
+    command: ["-c", "/etc/coturn/turnserver.conf"]
+
   # --- Application Services ---
   # `delta` is the first service using the company-server image, so it carries
   # the `build:` directive. The other services (voice-ingress, bonfire) reuse

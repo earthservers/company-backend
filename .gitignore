@@ -24,3 +24,5 @@ keys/
 # LiveKit runtime config holds the API secret — server-side only (template: livekit.example.yml)
 /livekit.yaml
 /livekit.yml
+# coturn config holds the TURN shared secret (template: coturn.example.conf)
+/turnserver.conf
