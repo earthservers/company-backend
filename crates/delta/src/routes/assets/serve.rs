@@ -13,13 +13,56 @@ pub struct AssetResponse {
     pub filename: String,
 }
 
+/// Types a browser displays without running anything. Everything else (HTML,
+/// SVG, PDF, XML, ...) is sent as a download, so an uploaded file can never run
+/// script on the API's origin when someone opens its URL.
+fn renders_inline_safely(content_type: &ContentType) -> bool {
+    let top = content_type.top().as_str().to_ascii_lowercase();
+    let sub = content_type.sub().as_str().to_ascii_lowercase();
+    match top.as_str() {
+        "image" => matches!(sub.as_str(), "png" | "jpeg" | "gif" | "webp" | "avif"),
+        "video" | "audio" => true,
+        "text" => sub == "plain",
+        _ => false,
+    }
+}
+
+/// `attachment` plus a filename reduced to characters that cannot break out of
+/// the quoted header value.
+fn attachment_disposition(filename: &str) -> String {
+    let safe: String = filename
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .take(100)
+        .collect();
+    if safe.is_empty() {
+        "attachment".to_owned()
+    } else {
+        format!("attachment; filename=\"{safe}\"")
+    }
+}
+
 impl<'r> Responder<'r, 'static> for AssetResponse {
     fn respond_to(self, _: &'r rocket::Request<'_>) -> response::Result<'static> {
         let content_type =
             ContentType::parse_flexible(&self.content_type).unwrap_or(ContentType::Binary);
 
-        Response::build()
+        let mut response = Response::build();
+        if !renders_inline_safely(&content_type) {
+            response.header(Header::new(
+                "Content-Disposition",
+                attachment_disposition(&self.filename),
+            ));
+        }
+
+        response
             .header(content_type)
+            // Applies only when the asset is opened as a page: no scripts, no
+            // same-origin access. <img>, <video> and fetch() ignore it.
+            .header(Header::new(
+                "Content-Security-Policy",
+                "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            ))
             .header(Header::new(
                 "Cache-Control",
                 "public, max-age=604800, immutable",

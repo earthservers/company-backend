@@ -43,7 +43,19 @@ def add_cors_headers(response):
     response.headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
     return response
 BASE_DIR = os.environ.get('DATA_DIR', '/app/live')
-ADMIN_API_KEY = os.environ.get('ADMIN_API_KEY', 'changeme')
+ADMIN_API_KEY = os.environ.get('ADMIN_API_KEY', '')
+# A missing, short or placeholder key would let an empty or guessed X-API-Key
+# header in, so such a key disables the admin routes instead (they answer 401).
+ADMIN_KEY_USABLE = len(ADMIN_API_KEY) >= 16 and ADMIN_API_KEY.lower() not in ('changeme', 'change_me')
+if not ADMIN_KEY_USABLE:
+    print('WARNING: ADMIN_API_KEY is missing or weak; admin routes are disabled', file=sys.stderr)
+
+
+def is_admin(provided):
+    """Constant-time check of an X-API-Key header against ADMIN_API_KEY."""
+    if not ADMIN_KEY_USABLE or not provided:
+        return False
+    return hmac.compare_digest(provided.encode('utf-8'), ADMIN_API_KEY.encode('utf-8'))
 TOKEN_TTL_SECONDS = int(os.environ.get('TOKEN_TTL_SECONDS', '900'))  # 15 minutes
 
 # --- SMTP configuration ---
@@ -229,8 +241,7 @@ def health():
 
 @app.route('/token', methods=['POST'])
 def token():
-    api_key = request.headers.get('X-API-Key')
-    if api_key != ADMIN_API_KEY:
+    if not is_admin(request.headers.get('X-API-Key')):
         return jsonify({'error': 'unauthorized'}), 401
     body = request.get_json(force=True, silent=True) or {}
     action = body.get('action', 'sign')
@@ -320,14 +331,6 @@ def claim(token):
     if datetime.datetime.utcnow().timestamp() > tok.get('expiresTs', 0):
         return jsonify({'error': 'token expired'}), 400
 
-    # Log raw request for debugging
-    try:
-        raw = request.get_data(as_text=True)
-        logging.info('Raw request body: %s', raw)
-        logging.info('Request headers: %s', dict(request.headers))
-    except Exception:
-        logging.exception('Failed to read raw request')
-
     body = request.get_json(force=True, silent=True) or {}
     publicKeyPem = body.get('publicKeyPem')
     proofSignature = body.get('proofSignature')
@@ -385,12 +388,13 @@ def list_token_claims(token):
     key_password = request.headers.get('X-Key-Password')
 
     authorized = False
-    if api_key == ADMIN_API_KEY:
+    if is_admin(api_key):
         authorized = True
     elif key_id and key_password:
         # Verify that key_id belongs to a claim on this token and password matches the token's password
         tok = get_token_record(token)
-        if tok and tok.get('password') == key_password:
+        stored_password = (tok or {}).get('password') or ''
+        if stored_password and hmac.compare_digest(stored_password.encode('utf-8'), key_password.encode('utf-8')):
             conn = get_conn()
             row = conn.execute('SELECT 1 FROM claims WHERE keyId=? AND token=?', (key_id, token)).fetchone()
             conn.close()

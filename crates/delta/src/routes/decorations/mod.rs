@@ -119,12 +119,116 @@ impl From<Decoration> for DecorationResponse {
 }
 
 /// Convert with lottie_json included (for individual fetch)
+///
+/// Animations stored before `validate_lottie_safety` existed are checked
+/// again here and withheld if they fail, so old rows cannot reach clients.
 pub fn decoration_response_with_lottie(d: Decoration) -> DecorationResponse {
     let lottie: Option<serde_json::Value> = d
         .lottie_json
         .as_ref()
-        .and_then(|s| serde_json::from_str(s).ok());
+        .and_then(|s| serde_json::from_str(s).ok())
+        .filter(|v| match validate_lottie_safety(v) {
+            Ok(()) => true,
+            Err(reason) => {
+                log::warn!("withholding lottie_json of decoration {}: {reason}", d.id);
+                false
+            }
+        });
     let mut resp = DecorationResponse::from(d);
     resp.lottie_json = lottie;
     resp
+}
+
+/// Reject Lottie data that would run code or load third-party content in the
+/// client of everyone who sees the decoration.
+///
+/// * Expressions: a string under an `x` key is a JavaScript expression, which
+///   the full lottie-web build runs through `eval`. Lottie's other `x` fields
+///   (easing handles, split positions) are numbers, arrays or objects.
+/// * Image assets must be embedded `data:` URIs: a plain `assets[].p` path
+///   makes every viewer fetch a URL the uploader chose.
+/// * Fonts: lottie-web turns `fonts.list[].fPath` into a stylesheet link and
+///   pastes `fFamily` into CSS, so paths are refused and names restricted.
+pub fn validate_lottie_safety(lottie: &serde_json::Value) -> Result<(), &'static str> {
+    use serde_json::Value;
+
+    // serde_json caps nesting at 128 levels when parsing, which bounds this.
+    fn has_expression(v: &Value) -> bool {
+        match v {
+            Value::Object(map) => map
+                .iter()
+                .any(|(k, v)| (k == "x" && v.is_string()) || has_expression(v)),
+            Value::Array(items) => items.iter().any(has_expression),
+            _ => false,
+        }
+    }
+    if has_expression(lottie) {
+        return Err("Lottie expressions are not allowed");
+    }
+
+    for asset in lottie.get("assets").and_then(Value::as_array).into_iter().flatten() {
+        if let Some(path) = asset.get("p").and_then(Value::as_str) {
+            if !path.starts_with("data:") {
+                return Err("Image assets must be embedded as data: URIs");
+            }
+        }
+    }
+
+    for font in lottie.pointer("/fonts/list").and_then(Value::as_array).into_iter().flatten() {
+        if font.get("fPath").is_some_and(|p| p.as_str() != Some("")) {
+            return Err("Fonts may not be loaded from a path");
+        }
+        for key in ["fFamily", "fName", "fStyle"] {
+            let Some(value) = font.get(key) else { continue };
+            let safe = value.as_str().is_some_and(|s| {
+                s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+            });
+            if !safe {
+                return Err("Font names may only contain letters, digits, spaces, '-' and '_'");
+            }
+        }
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod lottie_safety_tests {
+    use super::validate_lottie_safety;
+    use serde_json::json;
+
+    #[test]
+    fn accepts_plain_animation() {
+        let lottie = json!({
+            "v": "5.7.4", "fr": 30, "ip": 0, "op": 60, "w": 512, "h": 512,
+            "assets": [{ "id": "img_0", "w": 10, "h": 10, "e": 1, "p": "data:image/png;base64,AAAA" }],
+            "fonts": { "list": [{ "fName": "Inter-Bold", "fFamily": "Inter", "fStyle": "Bold" }] },
+            "layers": [{ "ks": {
+                "p": { "s": true, "x": { "a": 0, "k": 10 }, "y": { "a": 0, "k": 20 } },
+                "o": { "a": 1, "k": [{ "t": 0, "s": [0], "i": { "x": [0.8], "y": [1] }, "o": { "x": 0.2, "y": 0 } }] }
+            } }]
+        });
+        assert_eq!(validate_lottie_safety(&lottie), Ok(()));
+    }
+
+    #[test]
+    fn rejects_expression_anywhere() {
+        let lottie = json!({ "layers": [{ "ks": { "r": { "a": 0, "k": 0, "x": "fetch('//evil')" } } }] });
+        assert!(validate_lottie_safety(&lottie).is_err());
+    }
+
+    #[test]
+    fn rejects_remote_image_asset() {
+        let lottie = json!({ "assets": [{ "id": "img_0", "u": "https://evil.example/", "p": "a.png" }] });
+        assert!(validate_lottie_safety(&lottie).is_err());
+    }
+
+    #[test]
+    fn rejects_font_path_and_css_in_names() {
+        let with_path = json!({ "fonts": { "list": [{ "fFamily": "X", "fPath": "https://evil.example/x.css", "origin": 1 }] } });
+        assert!(validate_lottie_safety(&with_path).is_err());
+        let css_name = json!({ "fonts": { "list": [{ "fFamily": "X;} body{display:none" }] } });
+        assert!(validate_lottie_safety(&css_name).is_err());
+    }
 }

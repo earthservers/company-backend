@@ -100,6 +100,11 @@ pub async fn studio_submit_decoration(
             error: "lottie_json must be a valid Lottie animation object".to_string()
         }));
     }
+    if let Err(reason) = super::validate_lottie_safety(&data.lottie_json) {
+        return Err(create_error!(FailedValidation {
+            error: reason.to_string()
+        }));
+    }
 
     // Extract fps and duration from Lottie data if available
     let fps = data

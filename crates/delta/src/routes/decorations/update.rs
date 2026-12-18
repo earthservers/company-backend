@@ -61,6 +61,19 @@ pub async fn update_decoration(
         }
     }
 
+    if let Some(ref lottie) = data.lottie_json {
+        if !lottie.is_object() {
+            return Err(create_error!(FailedValidation {
+                error: "lottie_json must be a valid Lottie animation object".to_string()
+            }));
+        }
+        if let Err(reason) = super::validate_lottie_safety(lottie) {
+            return Err(create_error!(FailedValidation {
+                error: reason.to_string()
+            }));
+        }
+    }
+
     let lottie_str = data.lottie_json.as_ref().map(|v| v.to_string());
     let needs_rereview = lottie_str.is_some();
 
