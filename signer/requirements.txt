@@ -1,2 +1,12 @@
-flask
-cryptography
+# Pinned so a rebuild cannot silently pull a new or compromised release.
+# Audited against OSV on 2026-12-17; bump deliberately and re-check.
+flask==3.1.3
+cryptography==51.0.1
+werkzeug==3.1.9
+jinja2==3.1.6
+markupsafe==3.0.4
+itsdangerous==2.2.0
+click==8.5.1
+blinker==1.9.0
+cffi==2.1.1
+pycparser==3.12
